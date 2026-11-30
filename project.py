@@ -348,6 +348,73 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
     print(player_sql_df[
         player_sql_df["PName"].str.lower().isin(outgoing_names | incoming_names)
     ][["PName", "TeamID"]])
+
+def EditPlayerStats(player_sql_df, player_stats_sql_df):
+    player_name = input("Enter the player name to edit stats: ").strip()
+    player_mask = player_sql_df["PName"].str.lower() == player_name.lower()
+    if not player_mask.any():
+        print("Player not found.")
+        return
+    player_id = player_sql_df.loc[player_mask, "PlayerID"].iloc[0]
+    stats_mask = player_stats_sql_df["PlayerID"] == player_id
+    if not stats_mask.any():
+        print("Stats for the selected player not found.")
+        return
+
+    print("Current stats:")
+    print(player_stats_sql_df.loc[stats_mask])
+
+    stat_to_edit = input("Enter the stat to edit (e.g., PSP, PSR, PSA): ").strip()
+    if stat_to_edit not in player_stats_sql_df.columns:
+        print("Invalid stat name.")
+        return
+
+    new_value = input(f"Enter the new value for {stat_to_edit}: ").strip()
+    try:
+        new_value = float(new_value)
+    except ValueError:
+        print("Invalid value. Must be a number.")
+        return
+
+    player_stats_sql_df.loc[stats_mask, stat_to_edit] = new_value
+    print(f"{stat_to_edit} updated to {new_value} for {player_name}.")
+
+def LeagueLeaders(player_sql_df, player_stats_sql_df):
+    stat_to_lead = input("Enter the stat to find league leaders (e.g., PSP, PSR, PSA): ").strip()
+    if stat_to_lead not in player_stats_sql_df.columns:
+        print("Invalid stat name.")
+        return
+
+    top_n = input("Enter the number of top players to display: ").strip()
+    try:
+        top_n = int(top_n)
+    except ValueError:
+        print("Invalid number. Must be an integer.")
+        return
+
+    leaders_df = player_stats_sql_df.nlargest(top_n, stat_to_lead).merge(
+        player_sql_df[["PlayerID", "PName"]],
+        on="PlayerID",
+        how="left",
+    )
+    print(f"Top {top_n} players in {stat_to_lead}:")
+    print(leaders_df[["PName", stat_to_lead]])
+
+def findPlayerStats(player_sql_df, player_stats_sql_df):
+    player_name = input("Enter the player name to find stats: ").strip()
+    player_mask = player_sql_df["PName"].str.lower() == player_name.lower()
+    if not player_mask.any():
+        print("Player not found.")
+        return
+    player_id = player_sql_df.loc[player_mask, "PlayerID"].iloc[0]
+    stats_mask = player_stats_sql_df["PlayerID"] == player_id
+    if not stats_mask.any():
+        print("Stats for the selected player not found.")
+        return
+
+    print(f"Stats for {player_name}:")
+    print(player_stats_sql_df.loc[stats_mask])
+
 db_connection = sqlite3.connect("nba.db")
 try:
     choice = None
@@ -356,6 +423,9 @@ try:
         print("1. View Team Cap Information")
         print("2. Evaluate Contract Value")
         print("3. Simulate trade")
+        print("4. Edit Player Stats")
+        print("5. Find league leaders")
+        print("6. Specific player stat")
         print("q. Quit")
         choice = input("Enter your choice: ")
         if choice == "1":
@@ -376,7 +446,16 @@ try:
                 contract_sql_df,
                 player_stats_sql_df,
             )
-        
+        elif choice == "4":
+            EditPlayerStats(
+                player_sql_df,
+                player_stats_sql_df,
+            )
+        elif choice == "5":
+            LeagueLeaders(player_sql_df, player_stats_sql_df)
+        elif choice == "6":
+            findPlayerStats(player_sql_df, player_stats_sql_df)
+
 finally:
     db_connection.close()
         
