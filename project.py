@@ -186,8 +186,168 @@ def EvaluateContractValue(rules_sql_df, teams_sql_df, player_sql_df, contract_sq
     else:
         print(f"{player_name}'s contract is below average by", 
               f"{league_avg_contract_strength - contract_strength:.2f}.")
+def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, player_stats_sql_df):
+    team_id = input("Enter the team abbreviation for your team:").strip().upper()
+    print(f"Selected team abbreviation: {team_id}")
+    merged_df = teams_sql_df.merge(player_sql_df, on="TeamID", how="left")
+    merged_df = merged_df.merge(contract_sql_df, on="PlayerID", how="left")
+    merged_df = merged_df.merge(player_stats_sql_df, on="PlayerID", how="left")
+    merged_df = merged_df[merged_df["TAbbreviation"] == team_id]
+    print("\nPlayers in the selected team:")
+    print(merged_df[["PName"]])
+    trade_players = [
+        name.strip()
+        for name in input("\nEnter player names to send away (comma-separated): ").split(",")
+        if name.strip()
+    ]
 
-        
+    candidate_df = teams_sql_df.merge(player_sql_df, on="TeamID", how="left")
+    candidate_df = candidate_df.merge(contract_sql_df, on="PlayerID", how="left")
+    candidate_df = candidate_df.merge(player_stats_sql_df, on="PlayerID", how="left")
+    other_teams = (
+        teams_sql_df.loc[teams_sql_df["TAbbreviation"] != team_id, "TAbbreviation"]
+        .dropna()
+        .drop_duplicates()
+        .tolist()
+    )
+    while True:
+        print("\nOther teams: " + ", ".join(other_teams))
+        trade_team_id = input("Enter the other team abbreviation: ").strip().upper()
+        if trade_team_id not in other_teams:
+            print("Enter one of the listed team abbreviations.")
+            continue
+
+        candidates_df = candidate_df[candidate_df["TAbbreviation"] == trade_team_id]
+        print(f"\nPlayers on {trade_team_id}:")
+        print(candidates_df[["PName", "PPosition", "CSalary", "PSP", "PSSTS_PCT"]])
+        selected_names = input(
+            "Enter candidate names to receive, or 'b' to choose another team: "
+        ).strip()
+        if selected_names.lower() == "b":
+            continue
+        traded_players = [
+            name.strip() for name in selected_names.split(",") if name.strip()
+        ]
+        if traded_players:
+            break
+        print("Enter at least one player name.")
+
+    print(f"Selected candidates for trade: {traded_players}")
+
+    if input("Confirm trade? (y/n): ").strip().lower() != "y":
+        print("Trade cancelled.")
+        return
+
+    outgoing_names = {name.lower() for name in trade_players}
+    incoming_names = {name.lower() for name in traded_players}
+    outgoing_mask = (
+        player_sql_df["PName"].str.lower().isin(outgoing_names)
+        & (player_sql_df["TeamID"] == team_id)
+    )
+    incoming_mask = (
+        player_sql_df["PName"].str.lower().isin(incoming_names)
+        & (player_sql_df["TeamID"] == trade_team_id)
+    )
+
+    if not outgoing_mask.any():
+        print("Trade cancelled: none of the outgoing player names were found.")
+        return
+    if not incoming_mask.any():
+        print("Trade cancelled: none of the incoming player names were found.")
+        return
+
+    outgoing_stats = player_sql_df.loc[outgoing_mask, ["PlayerID"]].merge(
+        player_stats_sql_df, on="PlayerID", how="inner"
+    )
+    incoming_stats = player_sql_df.loc[incoming_mask, ["PlayerID"]].merge(
+        player_stats_sql_df, on="PlayerID", how="inner"
+    )
+    outgoing_averages = outgoing_stats[["PSP", "PSR", "PSA"]].mean()
+    incoming_averages = incoming_stats[["PSP", "PSR", "PSA"]].mean()
+
+    print("\nAverage per-game stats:")
+    print(
+        f"Points:   incoming {incoming_averages['PSP']:.2f}, "
+        f"outgoing {outgoing_averages['PSP']:.2f}"
+    )
+    print(
+        f"Rebounds: incoming {incoming_averages['PSR']:.2f}, "
+        f"outgoing {outgoing_averages['PSR']:.2f}"
+    )
+    print(
+        f"Assists:  incoming {incoming_averages['PSA']:.2f}, "
+        f"outgoing {outgoing_averages['PSA']:.2f}"
+    )
+
+    salaries = player_sql_df[["PlayerID", "TeamID"]].merge(
+        contract_sql_df[["PlayerID", "CSalary"]],
+        on="PlayerID",
+        how="left",
+    )
+    salaries["Salary"] = pd.to_numeric(
+        salaries["CSalary"].astype(str).str.replace(r"[$,]", "", regex=True),
+        errors="coerce",
+    )
+    outgoing_ids = player_sql_df.loc[
+        outgoing_mask & (player_sql_df["TeamID"] == team_id), "PlayerID"
+    ]
+    incoming_ids = player_sql_df.loc[
+        incoming_mask & (player_sql_df["TeamID"] == trade_team_id), "PlayerID"
+    ]
+    missing_salary = (
+        salaries.loc[salaries["TeamID"] == team_id, "Salary"].isna().any()
+        or salaries.loc[salaries["PlayerID"].isin(incoming_ids), "Salary"].isna().any()
+    )
+    if missing_salary:
+        print("Cannot check payroll: salary data is missing for this team or an incoming player.")
+    else:
+        outgoing_salary = salaries.loc[salaries["PlayerID"].isin(outgoing_ids), "Salary"].sum()
+        incoming_salary = salaries.loc[salaries["PlayerID"].isin(incoming_ids), "Salary"].sum()
+        current_salary = salaries.loc[salaries["TeamID"] == team_id, "Salary"].sum()
+        projected_salary = current_salary - outgoing_salary + incoming_salary
+        print(f"\nCombined outgoing salary: ${outgoing_salary:,.2f}")
+        print(f"Combined incoming salary: ${incoming_salary:,.2f}")
+        print(f"Projected {team_id} payroll: ${projected_salary:,.2f}")
+
+        rule = rules_sql_df.iloc[0]
+        limits = [
+            ("salary cap", rule["CRSalaryCap"]),
+            ("first apron", rule["CRApronLineFirst"]),
+            ("second apron", rule["CRApronLineSecond"]),
+        ]
+        over_limit = False
+        for limit_name, limit in limits:
+            if projected_salary > float(limit):
+                print(f"NOTE: Projected payroll is over the {limit_name} (${float(limit):,.2f}).")
+                over_limit = True
+        if not over_limit:
+            print("Projected payroll adheres to the salary cap and apron thresholds.")
+
+    player_sql_df.loc[outgoing_mask, "TeamID"] = trade_team_id
+    player_sql_df.loc[incoming_mask, "TeamID"] = team_id
+
+    db_connection = sqlite3.connect("nba.db")
+    try:
+        db_connection.execute(
+            "UPDATE players SET TeamID = ? WHERE lower(PName) IN ({})".format(
+                ",".join("?" for _ in outgoing_names)
+            ),
+            [trade_team_id, *outgoing_names],
+        )
+        db_connection.execute(
+            "UPDATE players SET TeamID = ? WHERE lower(PName) IN ({})".format(
+                ",".join("?" for _ in incoming_names)
+            ),
+            [team_id, *incoming_names],
+        )
+        db_connection.commit()
+    finally:
+        db_connection.close()
+
+    print("Trade confirmed!")
+    print(player_sql_df[
+        player_sql_df["PName"].str.lower().isin(outgoing_names | incoming_names)
+    ][["PName", "TeamID"]])
 db_connection = sqlite3.connect("nba.db")
 try:
     choice = None
@@ -195,6 +355,7 @@ try:
         print("\nSelect an option:")
         print("1. View Team Cap Information")
         print("2. Evaluate Contract Value")
+        print("3. Simulate trade")
         print("q. Quit")
         choice = input("Enter your choice: ")
         if choice == "1":
@@ -207,6 +368,15 @@ try:
                 contract_sql_df,
                 player_stats_sql_df,
             )
+        elif choice == "3":
+            SimulateTrade(
+                rules_sql_df,
+                teams_sql_df,
+                player_sql_df,
+                contract_sql_df,
+                player_stats_sql_df,
+            )
+        
 finally:
     db_connection.close()
         
