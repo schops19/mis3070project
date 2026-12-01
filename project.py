@@ -212,6 +212,8 @@ def EvaluateContractValue(rules_sql_df, teams_sql_df, player_sql_df, contract_sq
             f"{player_name}'s contract is below average by "
             f"{league_avg_contract_strength - contract_strength:,.2f}."
         )
+        print(f"{player_name}'s contract is below average by", 
+              f"{league_avg_contract_strength - contract_strength:.2f}.")
 def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, player_stats_sql_df):
     team_id = input("Enter the team abbreviation for your team:").strip().upper()
     print(f"Selected team abbreviation: {team_id}")
@@ -259,6 +261,10 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
         print("Enter at least one player name.")
 
     print(f"Selected candidates for trade: {traded_players}")
+
+    if input("Confirm trade? (y/n): ").strip().lower() != "y":
+        print("Trade cancelled.")
+        return
 
     outgoing_names = {name.lower() for name in trade_players}
     incoming_names = {name.lower() for name in traded_players}
@@ -316,6 +322,11 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
     incoming_ids = player_sql_df.loc[
         incoming_mask, "PlayerID"
     ].tolist()
+        outgoing_mask & (player_sql_df["TeamID"] == team_id), "PlayerID"
+    ]
+    incoming_ids = player_sql_df.loc[
+        incoming_mask & (player_sql_df["TeamID"] == trade_team_id), "PlayerID"
+    ]
     missing_salary = (
         salaries.loc[salaries["TeamID"] == team_id, "Salary"].isna().any()
         or salaries.loc[salaries["PlayerID"].isin(incoming_ids), "Salary"].isna().any()
@@ -371,6 +382,8 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
     if input("Confirm permanent trade? (y/n): ").strip().lower() != "y":
         print("Trade cancelled. No changes were saved.")
         return
+    player_sql_df.loc[outgoing_mask, "TeamID"] = trade_team_id
+    player_sql_df.loc[incoming_mask, "TeamID"] = team_id
 
     db_connection = sqlite3.connect("nba.db")
     try:
@@ -398,6 +411,16 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
             "INSERT OR REPLACE INTO player_team_overrides (PlayerID, TeamID) VALUES (?, ?)",
             [(player_id, trade_team_id) for player_id in outgoing_ids]
             + [(player_id, team_id) for player_id in incoming_ids],
+            "UPDATE players SET TeamID = ? WHERE lower(PName) IN ({})".format(
+                ",".join("?" for _ in outgoing_names)
+            ),
+            [trade_team_id, *outgoing_names],
+        )
+        db_connection.execute(
+            "UPDATE players SET TeamID = ? WHERE lower(PName) IN ({})".format(
+                ",".join("?" for _ in incoming_names)
+            ),
+            [team_id, *incoming_names],
         )
         db_connection.commit()
     finally:
@@ -411,6 +434,10 @@ def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, pl
     ] = team_id
     print("Trade saved permanently!")
     print(projected_players[["PName", "TeamID"]])
+    print("Trade confirmed!")
+    print(player_sql_df[
+        player_sql_df["PName"].str.lower().isin(outgoing_names | incoming_names)
+    ][["PName", "TeamID"]])
 
 def EditPlayerStats(player_sql_df, player_stats_sql_df):
     player_name = input("Enter the player name to edit stats: ").strip()
