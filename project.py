@@ -2,6 +2,7 @@ import pandas as pd #Importing libraries
 
 import time
 import pandas as pd
+import matplotlib.pyplot as plt
 from nba_api.stats.endpoints import leaguedashplayerstats
 from nba_api.stats.static import teams
 import sqlite3
@@ -47,8 +48,6 @@ def build_player_stats(season: str = SEASON) -> pd.DataFrame: # function that me
     return base.merge(adv, on="PLAYER_ID", how="left")
 
 
-#stats_df = build_player_stats()
-#stats_df.to_csv("player_stats.csv", index=False)  # cache so you don't re-hit the API
 stats_df = pd.read_csv("player_stats.csv")  # load cached data
 print(stats_df.head())
 
@@ -59,9 +58,7 @@ joined_df = stats_df.merge(salary_df, left_on="PLAYER_NAME", right_on="Player", 
 positions_df = pd.read_csv("nba_player_positions.csv") #reads our csv file that has the player positions and puts it into a pandas dataframe
 joined_df = joined_df.merge(positions_df, left_on="PLAYER_NAME", right_on="full_name", how="left") #merges the positions dataframe with our previously joined dataframe
 
-#The conference data was manually added to the csv
-#teams = pd.DataFrame(teams.get_teams())
-#teams.to_csv("teams.csv", index=False)
+
 
 teams_df = pd.read_csv("teams.csv") #reads our team csv which contains team names, abbreviations, and other data about the teams and puts it into a dataframe
 teams_sql_df = teams_df[["abbreviation", "conference", "full_name", "abbreviation"]] #creates a sql table containing only the features that we want for our project
@@ -115,7 +112,12 @@ finally:
 
 def ShowCapInfo(connection): #our function that prompts the user to select a team and then display all of their cap information (players, salary, guarenteed money, etc.)
     print("Select a team to view cap information:")
-    team_id = input("Enter the team abbreviation: ")
+    team_abbreviations = connection.execute(
+        "SELECT DISTINCT TAbbreviation FROM teams ORDER BY TAbbreviation"
+    ).fetchall()
+    available_teams = ", ".join(row[0] for row in team_abbreviations) # creates a string of the team abbreviations
+    print("Available team abbreviations: " + available_teams)
+    team_id = input("Enter the team abbreviation: ").strip().upper()
 
     cursor = connection.execute( 
         """
@@ -213,6 +215,52 @@ def EvaluateContractValue(rules_sql_df, teams_sql_df, player_sql_df, contract_sq
             f"{player_name}'s contract is below average by " #analyzes contract if it is below the league average
             f"{league_avg_contract_strength - contract_strength:,.2f}."
         )
+    fig, ax = plt.subplots(figsize=(7, 7))
+    ax.scatter( # creates a scatter plot comparing the contract strength of selected player against league average
+        league_avg_contract_strength,
+        league_avg_contract_strength,
+        color= "blue", # blue color for the league average dot
+        s=100,#easy to visualize 1-100
+        label=f"League average: {league_avg_contract_strength:.2f}",
+        zorder=3,
+    )
+    ax.scatter(
+        contract_strength, # plotted both of them on contract strength for both x and y axis for better visualization
+        contract_strength,
+        color = "red", # red color for the selected player dot
+        s=100, #easy to visualize 1-100
+        label=f"{player_name}: {contract_strength:.2f}",
+        zorder=3, #makes sure dots are on top of grid lines
+    )
+    ax.annotate(
+        f"League average ({league_avg_contract_strength:.2f})", #adds text to the league average dot for easier reference
+        (league_avg_contract_strength, league_avg_contract_strength), # positions the annotation at the league average dot
+        xytext=(-8, -18), #puts the annotation a little upper left of the dot so that it doesn't overlap
+        textcoords="offset points", #coordinate system for the annotation
+        ha="right", #horizontal alignment of the annotation
+        color="blue", #fun color for the annotation
+    )
+    ax.annotate( #same as above but for the selected player dot
+        f"{player_name} ({contract_strength:.2f})",
+        (contract_strength, contract_strength),
+        xytext=(8, 10),
+        textcoords="offset points",
+        color="red", 
+    )
+    ax.set_xlim(1, 100) #setting limits of the axis for easy visualization
+    ax.set_ylim(1, 100)
+    ax.set_xticks([1, 25, 50, 75, 100]) #creating even ticks on the axis
+    ax.set_yticks([1, 25, 50, 75, 100])
+    
+    ax.set_xlabel("Contract score (1-100)") #sets the axis label titles
+    ax.set_ylabel("Contract score (1-100)")
+    ax.set_title("Player Contract Score vs. League Average")
+    ax.grid(linestyle="--", alpha=0.3) #adds a grid line for better visualization
+    ax.legend(frameon=False) #adds a legend without a distracting frame
+    
+    plt.show()
+
+
 def SimulateTrade(rules_sql_df, teams_sql_df, player_sql_df, contract_sql_df, player_stats_sql_df):
     team_id = input("Enter the team abbreviation for your team:").strip().upper()
     print(f"Selected team abbreviation: {team_id}")
