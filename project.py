@@ -1,6 +1,6 @@
 import pandas as pd #Importing libraries
 
-import time
+import time #to use sleep function to avoid rate limiting from API
 import pandas as pd
 import matplotlib.pyplot as plt
 from nba_api.stats.endpoints import leaguedashplayerstats
